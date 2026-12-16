@@ -369,7 +369,7 @@ async function authSubmit(f){
 }
 
 /* --- financeiro --- */
-let BT={value:0,missing:0,asOf:''},FT='classificar',SEL=null,FS=null,FACC='',FTQ='',FMON='';
+let BT={value:0,missing:0,asOf:''},FT='classificar',SEL=null,FS=null,FACC='',FTQ='',FMON='',FPM='';
 const DEF_CENTERS=['Administrativo','Pessoal','Frota','Impostos e taxas','Financeiro'];
 const DEF_CCATS=['Salários e encargos','Pró-labore','Aluguel','Energia e água','Telefonia e internet','Contabilidade','Combustível','Manutenção de veículos','Impostos','Tarifas bancárias','Material de escritório','Seguros','Outros'];
 const INC_CATS=abc(['Rendimentos','Outras receitas','Aporte de sócio','Empréstimo']);
@@ -383,7 +383,30 @@ const payee=s=>deacc(s).replace(/\b(PIX|TED|DOC|TEF|ENVIADO|RECEBIDO|TRANSF(EREN
 const h32=(t,seed)=>{let h=seed>>>0;for(const ch of String(t)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)};
 const txId=(accId,fit)=>'tx_'+h32(accId+'|'+fit,2166136261)+h32(fit+'|'+accId,374761393);
 const pending=()=>D.transactions.filter(t=>t.status==='pendente'&&(!FACC||t.account_id===FACC)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(a.amount-b.amount));
-const destLabel=a=>{if(a.kind==='projeto'){const p=proj(a.project_id);return p?`${p.code} · ${p.name}`:'Cadastro removido'}if(a.kind==='empresa')return `Empresa · ${a.center||''}`;return 'Transferência entre contas'};
+const destLabel=a=>{if(a.kind==='projeto'){const p=proj(a.project_id);return p?`${p.code} · ${p.name}`:'Cadastro removido'}if(a.kind==='empresa')return `Empresa · ${a.center||''}${a.person&&personName(a.person)?' · '+personName(a.person):''}`;return 'Transferência entre contas'};
+/* ---------- pessoal da empresa: cada pagamento do centro "Pessoal" fica ligado a uma pessoa ---------- */
+const people=()=>abc((D.settings.people||[]).map(x=>x.name)).map(nm=>(D.settings.people||[]).find(x=>x.name===nm));
+const isPessoal=c=>deacc(c)==='PESSOAL';
+const pWords=s=>deacc(s).split(/[^A-Z0-9]+/).filter(w=>w.length>2&&!['DOS','DAS','DES'].includes(w));
+const defMatch=nm=>pWords(nm).slice(0,2).join(' ');
+const personName=id=>((D.settings.people||[]).find(x=>x.id===id)||{}).name||'';
+function personFor(desc){const dw=new Set(deacc(desc).split(/[^A-Z0-9]+/));return people().find(x=>x.active!==false&&(()=>{const w=pWords(x.match||defMatch(x.name));return w.length&&w.every(k=>dw.has(k))})())}
+// todos os pagamentos do centro Pessoal (lançamentos do extrato já classificados)
+const staffPays=()=>D.transactions.filter(t=>t.status==='classificado'&&t.amount<0).flatMap(t=>(t.allocations||[]).map((a,i)=>({t,a,i})).filter(x=>x.a.kind==='empresa'&&isPessoal(x.a.center)));
+async function setTxPerson(txId,idx,person){const t=txOf(txId);if(!t)return;const al=(t.allocations||[]).map((a,i)=>{if(i!==idx)return a;const b={...a};if(person&&person!=='__none')b.person=person;else delete b.person;if(person==='__none')b.no_person=true;else delete b.no_person;return b});await put('transactions',{...t,allocations:al})}
+async function autoLinkPeople(){let k=0;const byTx={};for(const x of staffPays()){if(x.a.person||x.a.no_person)continue;const pp=personFor(x.t.desc);if(!pp)continue;(byTx[x.t.id]=byTx[x.t.id]||[]).push([x.i,pp.id])}
+  for(const [id,list] of Object.entries(byTx)){const t=txOf(id);const al=t.allocations.map((a,i)=>{const m=list.find(z=>z[0]===i);return m?{...a,person:m[1]}:a});await put('transactions',{...t,allocations:al});k+=list.length}return k}
+function formPerson(id){const x=(D.settings.people||[]).find(z=>z.id===id)||{};
+  modal({title:id?'Editar pessoa':'Cadastrar pessoa',submit:id?'Salvar':'Cadastrar',body:`<div class="form">${fld('Nome completo','name',x.name||'',{full:true,req:true})}${fld('Função','role',x.role||'',{})}${fld('CPF (opcional)','doc',x.doc||'',{})}
+    <label class="f full" for="fi-match">Como aparece no extrato<input type="text" id="fi-match" name="match" value="${esc(x.match||'')}" placeholder="Automático: as duas primeiras palavras do nome"><span class="small muted" style="font-weight:400">Usado para reconhecer os pagamentos a esta pessoa. Ex.: GABRIEL DAMACENA</span></label>
+    <label class="chk full"><input type="checkbox" name="active"${x.active===false?'':' checked'}> Pessoa ativa na empresa</label></div>`,
+   onSubmit:async(f,msg)=>{const v=vals(f),nm=(v.name||'').trim();if(!nm){msg('Informe o nome.');return false}
+     const list=(D.settings.people||[]).filter(z=>z.id!==id);if(list.some(z=>deacc(z.name)===deacc(nm))){msg('Já existe uma pessoa com esse nome.');return false}
+     const o={id:id||uid('pe'),name:nm,role:(v.role||'').trim(),doc:(v.doc||'').trim(),match:(v.match||'').trim(),active:!!f.elements.active.checked,created_at:x.created_at||Date.now()};
+     await putSettings({...D.settings,people:[...list,o]});await log('pessoal',id?'editou':'criou',null,`${id?'Pessoa editada':'Pessoa cadastrada'}: ${nm}`,o.id);
+     const k=await autoLinkPeople();toast(k?`${nm} salvo. ${k} ${k===1?'pagamento antigo foi ligado':'pagamentos antigos foram ligados'} pelo nome no extrato.`:`${nm} salvo.`)}});
+}
+
 
 function accBal(a){
   if(!a)return null;
@@ -471,9 +494,9 @@ function suggest(t){
   else{const r=D.receipts.filter(r=>!r.deleted&&!r.bank_tx_id&&!linked.has(r.id)&&Math.abs((+r.amount||0)-v)<0.01&&r.date&&near(r.date))[0];if(r)out.link={type:'receipt',id:r.id,project_id:r.project_id}}
   const pk=payee(t.desc),dd=deacc(t.desc);
   const rule=D.rules.find(r=>r.match&&dd.includes(deacc(r.match)));
-  if(rule)return {...out,src:'regra',rule:rule.id,kind:rule.kind,project_id:rule.project_id,center:rule.center,category:rule.category};
+  if(rule)return {...out,src:'regra',rule:rule.id,kind:rule.kind,project_id:rule.project_id,center:rule.center,category:rule.category,person:rule.person||''};
   if(pk){const prev=D.transactions.filter(x=>x.status==='classificado'&&x.allocations&&x.allocations.length===1&&(x.amount<0)===debit&&payee(x.desc)===pk).sort((a,b)=>(b.classified_at||0)-(a.classified_at||0))[0];
-    if(prev){const a=prev.allocations[0],p=a.project_id&&proj(a.project_id);if(a.kind!=='projeto'||(p&&!['concluida','cancelada'].includes(p.status)))return {...out,src:'histórico',kind:a.kind,project_id:a.project_id,center:a.center,category:a.category}}}
+    if(prev){const a=prev.allocations[0],p=a.project_id&&proj(a.project_id);if(a.kind!=='projeto'||(p&&!['concluida','cancelada'].includes(p.status)))return {...out,src:'histórico',kind:a.kind,project_id:a.project_id,center:a.center,category:a.category,person:a.person||''}}}
   if(/TRANSF.{0,20}(ENTRE|MESMA|PROPRIA)|APLICACAO|RESGATE|PAGTO? FATURA|FATURA CART/.test(dd))return {...out,src:'transferência',kind:'transferencia'};
   if(out.link)return {...out,src:'lançamento',kind:'projeto',project_id:out.link.project_id,category:out.link.category};
   if(!debit){const c=D.clients.find(c=>{const w=deacc(c.name).split(/\s+/).filter(x=>x.length>3);return w.length&&w.some(x=>dd.includes(x))});
@@ -496,7 +519,7 @@ function finSetKind(k){if(!FS)return;if(!FS.ruleTouched)FS.rule=k==='empresa'&&!
 function finPanel(){const el=(!M.hidden&&$('#fin-panel',M))||$('#fin-panel');if(el)el.innerHTML=finPanelInner()}
 function finField(t){
   const f=t.dataset.fin;
-  if(f==='dest'){const v=t.value;if(v.startsWith('c:'))FS.center=v.slice(2);else FS.project_id=v.slice(2);finPanel();return}
+  if(f==='dest'){const v=t.value;if(v.startsWith('c:')){FS.center=v.slice(2);if(isPessoal(FS.center)&&!FS.person){const tx=txOf(SEL),pp=tx&&personFor(tx.desc);if(pp)FS.person=pp.id}}else FS.project_id=v.slice(2);finPanel();return}
   if(f==='cat'){FS.category=t.value;if(FS.kind==='empresa'&&CCAT_CENTER[t.value]&&!FS.centerTouched){FS.center=CCAT_CENTER[t.value];finPanel()}return}
   if(f==='center'){FS.center=t.value;FS.centerTouched=true;return}
   if(f==='supplier'){FS.supplier=t.value;return}
@@ -504,6 +527,10 @@ function finField(t){
   if(f==='ruletext'){FS.ruleText=t.value;return}
   if(f==='sdest'){FS.splits[+t.dataset.i].dest=t.value;FS.splits[+t.dataset.i].category='';finPanel();return}
   if(f==='scat'){FS.splits[+t.dataset.i].category=t.value;return}
+  if(f==='person'){if(t.value==='__new'){FS.pquick=true;finPanel();return}FS.person=t.value;return}
+  if(f==='sperson'){FS.splits[+t.dataset.i].person=t.value;return}
+  if(f==='pmonth'){FPM=t.value;render();return}
+  if(f==='passign'){setTxPerson(t.dataset.tx,+t.dataset.i,t.value).then(()=>toast(t.value&&t.value!=='__none'?'Pagamento ligado a '+personName(t.value)+'.':'Marcado como pagamento sem pessoa.')).catch(e=>toast(errText(e)));return}
   if(f==='acc'){FACC=t.value;SEL=null;FS=null;render();return}
   if(f==='month'){FMON=t.value;render();return}
 }
@@ -521,6 +548,7 @@ function destOptions(sel,debit){
   const g=(k)=>D.projects.filter(p=>kindOf(p)===k&&!['concluida','cancelada'].includes(p.status));
   return `<option value="">Escolha o destino</option>${Object.keys(KIND).map(k=>`<optgroup label="${KIND[k].pl}">${g(k).map(p=>`<option value="p:${p.id}"${sel==='p:'+p.id?' selected':''}>${esc(p.code+' · '+p.name)}</option>`).join('')}</optgroup>`).join('')}<optgroup label="Empresa">${centers().map(c=>`<option value="c:${esc(c)}"${sel==='c:'+c?' selected':''}>${esc(c)}</option>`).join('')}</optgroup>`;
 }
+const personOpts=(sel,canNew)=>`<option value="">Escolha a pessoa</option>${people().filter(x=>x.active!==false||x.id===sel).map(x=>`<option value="${x.id}"${x.id===sel?' selected':''}>${esc(x.name)}${x.role?' · '+esc(x.role):''}</option>`).join('')}<option value="__none"${sel==='__none'?' selected':''}>Não é pagamento a uma pessoa (ex.: encargos, contas)</option>${canNew?'<option value="__new">+ Cadastrar nova pessoa</option>':''}`;
 const catOpts=(list,sel)=>`<option value="">Categoria</option>${list.map(c=>`<option${c===sel?' selected':''}>${esc(c)}</option>`).join('')}`;
 function finSumHTML(){const t=txOf(SEL),tot=sum(FS.splits,x=>x.amount),dif=Math.abs(t.amount)-tot,ok=Math.abs(dif)<0.005;return `<div id="fin-sum" class="small" style="display:flex;justify-content:space-between;font-weight:600;color:${ok?'var(--pos)':'var(--warn)'}"><span>${ok?'Total dividido igual ao valor do extrato':dif>0?`Falta dividir ${money(dif)}`:`Passou ${money(-dif)} do valor`}</span><span>${money(tot)} de ${money(Math.abs(t.amount))}</span></div>`}
 function finToggleSplit(){
@@ -543,13 +571,15 @@ function finPanelInner(){
     if(FS.split){
       const cats=d=>d.startsWith('c:')?(debit?companyCats():INC_CATS):(debit?allCats():[]);
       h+=`<div class="fp-split"><div class="row" style="justify-content:space-between"><b>${ic('split')} Dividir entre destinos</b><button type="button" class="lnk" data-act="fin-split">Cancelar divisão</button></div>
-      ${FS.splits.map((x,i)=>`<div class="srow"><select data-fin="sdest" data-i="${i}" aria-label="Destino ${i+1}">${destOptions(x.dest,debit)}</select>${cats(x.dest).length?`<select data-fin="scat" data-i="${i}" aria-label="Categoria ${i+1}">${catOpts(cats(x.dest),x.category)}</select>`:''}<input type="text" inputmode="numeric" data-money data-fin="samount" data-i="${i}" value="${x.amount?money(x.amount):''}" placeholder="R$ 0,00" aria-label="Valor ${i+1}">${FS.splits.length>2?`<button type="button" class="icb" data-act="fin-split-del" data-id="${i}" aria-label="Remover parte">${ic('x')}</button>`:''}</div>`).join('')}
+      ${FS.splits.map((x,i)=>`<div class="srow"><select data-fin="sdest" data-i="${i}" aria-label="Destino ${i+1}">${destOptions(x.dest,debit)}</select>${cats(x.dest).length?`<select data-fin="scat" data-i="${i}" aria-label="Categoria ${i+1}">${catOpts(cats(x.dest),x.category)}</select>`:''}${debit&&x.dest&&x.dest.startsWith('c:')&&isPessoal(x.dest.slice(2))?`<select data-fin="sperson" data-i="${i}" aria-label="Pessoa ${i+1}">${personOpts(x.person,false)}</select>`:''}<input type="text" inputmode="numeric" data-money data-fin="samount" data-i="${i}" value="${x.amount?money(x.amount):''}" placeholder="R$ 0,00" aria-label="Valor ${i+1}">${FS.splits.length>2?`<button type="button" class="icb" data-act="fin-split-del" data-id="${i}" aria-label="Remover parte">${ic('x')}</button>`:''}</div>`).join('')}
       <button type="button" class="lnk" data-act="fin-split-add">${ic('plus')} Adicionar parte</button>${finSumHTML()}</div>`;
     }else{
       h+=`<div><span class="lbl">${FS.kind==='empresa'?'Centro':'Destino'}</span>${FS.kind!=='empresa'?`<div class="srch">${ic('search')}<input type="search" id="fin-q" placeholder="Buscar ${KIND[FS.kind].pl.toLowerCase()} ativas por nome, código ou cliente" value="${esc(FS.q)}" aria-label="Buscar destino"></div>`:''}<div id="fdest-list" class="dlist">${finDestList()}</div>
       ${FS.kind!=='empresa'?(FS.quick?`<div class="fp-quick"><b>${KIND[FS.kind].novo} rápido${FS.kind==='venda'?'a':''}</b><input type="text" id="fq-name" placeholder="Nome, ex.: ${FS.kind==='venda'?'Kit padrão de entrada':FS.kind==='servico'?'Manutenção de quadro':'Rede rural 34,5 kV'}" aria-label="Nome"><input type="text" id="fq-client" list="fq-clients" placeholder="Cliente (escolha ou digite um novo)" aria-label="Cliente"><datalist id="fq-clients">${D.clients.map(c=>`<option value="${esc(c.name)}">`).join('')}</datalist><div class="row"><button type="button" class="btn dark" data-act="fin-quick-save">Criar e usar</button><button type="button" class="btn ghost" data-act="fin-quick">Cancelar</button></div></div>`:`<button type="button" class="lnk acc" data-act="fin-quick">${ic('plus')} Criar ${KIND[FS.kind].n.toLowerCase()} sem sair daqui</button>`):''}</div>`;
       if(debit||FS.kind==='empresa'){const list=FS.kind==='empresa'?(debit?companyCats():INC_CATS):allCats();
-        h+=`<div class="g2f"><label class="f" for="fin-cat">Categoria<select id="fin-cat" data-fin="cat">${catOpts(list,FS.category)}</select></label>${debit&&FS.kind!=='empresa'?`<label class="f" for="fin-sup">Fornecedor<input type="text" id="fin-sup" data-fin="supplier" value="${esc(FS.supplier)}"></label>`:''}</div>`}
+        h+=`<div class="g2f"><label class="f" for="fin-cat">Categoria<select id="fin-cat" data-fin="cat">${catOpts(list,FS.category)}</select></label>${debit&&FS.kind!=='empresa'?`<label class="f" for="fin-sup">Fornecedor<input type="text" id="fin-sup" data-fin="supplier" value="${esc(FS.supplier)}"></label>`:''}</div>`;
+        if(debit&&FS.kind==='empresa'&&isPessoal(FS.center))h+=FS.pquick?`<div class="fp-quick"><b>Cadastrar pessoa</b><input type="text" id="fp-name" placeholder="Nome completo" aria-label="Nome completo"><input type="text" id="fp-role" placeholder="Função (ex.: Eletricista)" aria-label="Função"><div class="row"><button type="button" class="btn dark" data-act="fin-person-save">Cadastrar e usar</button><button type="button" class="btn ghost" data-act="fin-person-cancel">Cancelar</button></div></div>`
+          :`<label class="f" for="fin-person">Pessoa<select id="fin-person" data-fin="person">${personOpts(FS.person,true)}</select></label>`}
       else h+=`<p class="small ink2">Será registrado como <b>recebimento</b> no cadastro escolhido.</p>`;
       h+=`<button type="button" class="lnk" data-act="fin-split">${ic('split')} Dividir entre destinos</button>`;
     }
@@ -573,11 +603,11 @@ async function finQuickSave(){
 }
 async function finClassify(t,st){
   const debit=t.amount<0,v=Math.abs(t.amount),allocs=[];
-  const mk=async(dest,category,amount,link)=>{
+  const mk=async(dest,category,amount,link,person)=>{
     if(st.kind==='transferencia'){allocs.push({kind:'transferencia',amount});return}
     if(link){const isE=link.type==='expense',col=isE?'expenses':'receipts',rec=(isE?D.expenses:D.receipts).find(x=>x.id===link.id);
       if(rec){await put(col,{...rec,bank_tx_id:t.id,updated_at:Date.now()});allocs.push({kind:'projeto',project_id:rec.project_id,category:rec.category||'',amount,[isE?'expense_id':'receipt_id']:rec.id,linked:true});return}}
-    if(dest.startsWith('c:')){allocs.push({kind:'empresa',center:dest.slice(2),category,amount});return}
+    if(dest.startsWith('c:')){const a={kind:'empresa',center:dest.slice(2),category,amount};if(debit&&isPessoal(a.center)&&person){if(person==='__none')a.no_person=true;else a.person=person}allocs.push(a);return}
     const pid=dest.slice(2),p=proj(pid);if(!p)throw new Error('destino');
     if(debit){const e={id:uid('e'),project_id:pid,date:t.date,category:category||'Outros',description:t.desc,amount,supplier:st.supplier||'',payment:'Extrato bancário',responsible:myName||'',notes:'Importado do extrato bancário',status:'ativa',attachments:[],bank_tx_id:t.id,created_at:Date.now(),created_by:myId||null};
       await put('expenses',e);await log('despesa','criou',pid,`Despesa do extrato: ${t.desc} (${money(amount)})`,e.id);allocs.push({kind:'projeto',project_id:pid,category:e.category,amount,expense_id:e.id})}
@@ -586,18 +616,18 @@ async function finClassify(t,st){
   };
   if(st.useLink&&st.link)await mk('',null,v,st.link);
   else if(st.kind==='transferencia')await mk('',null,v);
-  else if(st.split){for(const x of st.splits)await mk(x.dest,x.category,x.amount)}
-  else await mk(st.kind==='empresa'?'c:'+st.center:'p:'+st.project_id,st.category,v);
+  else if(st.split){for(const x of st.splits)await mk(x.dest,x.category,x.amount,null,x.person)}
+  else await mk(st.kind==='empresa'?'c:'+st.center:'p:'+st.project_id,st.category,v,null,st.person);
   await put('transactions',{...t,status:'classificado',allocations:allocs,classified_at:Date.now()});
   if(st.rule&&st.ruleText&&st.ruleText.trim().length>=3&&!st.split&&!st.useLink){const m=st.ruleText.trim(),id='r_'+h32(deacc(m),5);
-    await put('rules',{id,match:m,kind:st.kind==='transferencia'?'transferencia':st.kind==='empresa'?'empresa':'projeto',project_id:st.kind==='empresa'||st.kind==='transferencia'?'':st.project_id,center:st.kind==='empresa'?st.center:'',category:st.category||'',created_at:Date.now()})}
+    await put('rules',{id,match:m,kind:st.kind==='transferencia'?'transferencia':st.kind==='empresa'?'empresa':'projeto',project_id:st.kind==='empresa'||st.kind==='transferencia'?'':st.project_id,center:st.kind==='empresa'?st.center:'',category:st.category||'',person:st.kind==='empresa'&&isPessoal(st.center)&&st.person&&st.person!=='__none'?st.person:'',created_at:Date.now()})}
 }
 function finValidate(t){
   const debit=t.amount<0;
   if(FS.useLink&&FS.link)return '';
   if(FS.kind==='transferencia')return '';
-  if(FS.split){const tot=sum(FS.splits,x=>x.amount);if(FS.splits.some(x=>!x.dest||!(x.amount>0)))return 'Escolha o destino e o valor de cada parte.';if(Math.abs(tot-Math.abs(t.amount))>0.005)return 'A soma das partes precisa ser igual ao valor do extrato.';if(debit&&FS.splits.some(x=>!x.category))return 'Escolha a categoria de cada parte.';return ''}
-  if(FS.kind==='empresa'){if(!FS.center)return 'Escolha o centro da empresa.';if(!FS.category)return 'Escolha a categoria.';return ''}
+  if(FS.split){const tot=sum(FS.splits,x=>x.amount);if(FS.splits.some(x=>!x.dest||!(x.amount>0)))return 'Escolha o destino e o valor de cada parte.';if(Math.abs(tot-Math.abs(t.amount))>0.005)return 'A soma das partes precisa ser igual ao valor do extrato.';if(debit&&FS.splits.some(x=>!x.category))return 'Escolha a categoria de cada parte.';if(debit&&people().length&&FS.splits.some(x=>x.dest&&x.dest.startsWith('c:')&&isPessoal(x.dest.slice(2))&&!x.person))return 'Escolha a pessoa de cada parte do Pessoal.';return ''}
+  if(FS.kind==='empresa'){if(!FS.center)return 'Escolha o centro da empresa.';if(!FS.category)return 'Escolha a categoria.';if(debit&&isPessoal(FS.center)&&people().length&&!FS.person)return 'Escolha a pessoa (ou marque que não é pagamento a uma pessoa).';return ''}
   if(!FS.project_id)return `Escolha ${FS.kind==='venda'?'a venda':FS.kind==='servico'?'o serviço':'a obra'} ou crie um novo cadastro.`;
   if(debit&&!FS.category)return 'Escolha a categoria da despesa.';
   return '';
@@ -629,7 +659,7 @@ async function finApplyAll(){
   const l=pending().map(t=>({t,s:suggest(t)})).filter(x=>(x.s.src==='regra'||x.s.src==='histórico'||x.s.src==='transferência')&&!x.s.link&&(x.s.kind==='transferencia'||(x.s.kind==='empresa'?x.s.center&&(x.s.category||x.t.amount>0):x.s.project_id&&proj(x.s.project_id)&&(x.s.category||x.t.amount>0))));
   if(!l.length){toast('Nenhuma sugestão completa para aplicar.');return}
   confirmBox('Aplicar sugestões',`${l.length} ${l.length===1?'lançamento será classificado':'lançamentos serão classificados'} com as regras e o histórico. Você pode desfazer cada um em Classificados.`,'Aplicar',async()=>{
-    let n=0;for(const {t,s} of l){const p=s.project_id&&proj(s.project_id);await finClassify(t,{kind:s.kind==='projeto'?kindOf(p):s.kind,project_id:s.project_id||'',center:s.center||'',category:s.category||'',supplier:'',split:false,useLink:false,rule:false});n++}
+    let n=0;for(const {t,s} of l){const p=s.project_id&&proj(s.project_id);await finClassify(t,{kind:s.kind==='projeto'?kindOf(p):s.kind,project_id:s.project_id||'',center:s.center||'',category:s.category||'',supplier:'',split:false,useLink:false,rule:false,person:s.person||(s.kind==='empresa'&&isPessoal(s.center||'')?((personFor(t.desc)||{}).id||''):'')});n++}
     SEL=null;FS=null;toast(`${n} lançamentos classificados.`);
   });
 }
@@ -664,10 +694,42 @@ function finResult(){
    <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Custos fixos</h2><b class="num">${money(F)}</b></div>${fx.length?fx.map(([k,v])=>`<div class="fxr"><div class="row" style="justify-content:space-between"><span>${esc(k)}</span><b class="num">${money(v)}</b></div><div class="bar"><i style="width:${(v/mx*100).toFixed(0)}%;background:var(--info)"></i></div></div>`).join(''):'<p class="muted small">Nenhum custo fixo classificado neste mês.</p>'}</div></div></div>`;
   return h;
 }
+function finPessoal(){
+  const all=staffPays(),cur=today().slice(0,7),m=FPM||cur,inM=x=>ymOf(x.t.date)===m,P=people();
+  const months=[...new Set([cur,m,...all.map(x=>ymOf(x.t.date))])].filter(Boolean).sort().reverse();
+  const last6=[0,1,2,3,4,5].map(k=>ymShift(m,-k)).reverse();
+  const amt=x=>+x.a.amount||0,ofP=(L,id)=>L.filter(x=>id==='__none'?(!x.a.person&&!x.a.no_person):id==='__other'?(!x.a.person&&x.a.no_person):x.a.person===id);
+  const mm=all.filter(inM),tot=sum(mm,amt),sem=mm.filter(x=>!x.a.person&&!x.a.no_person),semAll=all.filter(x=>!x.a.person&&!x.a.no_person);
+  const yr=sum(all.filter(x=>ymOf(x.t.date).slice(0,4)===m.slice(0,4)),amt);
+  let h=`<div class="row" style="justify-content:space-between"><p class="ink2 small">Pagamentos do centro <b>Pessoal</b> (classificados do extrato), por pessoa e por mês.</p><div class="row"><label class="f" for="fin-pm" style="flex-direction:row;align-items:center;gap:8px">Mês<select id="fin-pm" data-fin="pmonth" style="width:auto">${months.map(x=>`<option value="${x}"${x===m?' selected':''}>${ymName(x)}</option>`).join('')}</select></label><button class="btn" data-act="pessoal-xlsx">${ic('down')} Exportar Excel</button><button class="btn dark" data-act="new-person" data-w>${ic('plus')} Cadastrar pessoa</button></div></div>`;
+  h+=`<div class="grid g4">${kpi('Pago ao pessoal no mês',money(tot),ymName(m),'hl tone-pos','user')}${kpi('Pessoas pagas no mês',String(new Set(mm.filter(x=>x.a.person).map(x=>x.a.person)).size),`${mm.length} ${mm.length===1?'pagamento':'pagamentos'}`,'tone-info','user')}${kpi('Sem pessoa definida',money(sum(sem,amt)),`${sem.length} no mês · ${semAll.length} no total a revisar`,sem.length?'tone-warn':'tone-info','doc')}${kpi('Total no ano',money(yr),m.slice(0,4),'tone-teal','cal')}</div>`;
+  if(!P.length)h+=`<div class="card empty"><b>Cadastre as pessoas da empresa</b><span>Com o cadastro, cada pagamento do centro Pessoal fica ligado à pessoa e você vê quanto foi pago a cada uma no mês. Os pagamentos antigos são ligados automaticamente pelo nome que aparece no extrato.</span><button class="btn primary" data-act="new-person" data-w>${ic('plus')} Cadastrar pessoa</button></div>`;
+  const rows=[...P.map(x=>({id:x.id,n:x.name,r:x.role,off:x.active===false})),{id:'__other',n:'Outros do Pessoal',r:'encargos, contas',none:true},{id:'__none',n:'Sem pessoa definida',r:'',none:true}].map(r=>({...r,v:last6.map(mo=>sum(ofP(all,r.id).filter(x=>ymOf(x.t.date)===mo),amt))})).filter(r=>!r.none||r.v.some(Boolean));
+  if(rows.length)h+=`<div class="card"><h2>Resumo por pessoa · últimos 6 meses</h2><div class="scroll"><table class="stack"><thead><tr><th>Pessoa</th>${last6.map(mo=>`<th class="r">${ymName(mo).replace(' de ','/').replace(/^(\w{3})\w*/,'$1')}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.n)}</b>${r.r?` <span class="muted small">· ${esc(r.r)}</span>`:''}${r.off?' <span class="pill">Inativa</span>':''}</td>${r.v.map((v,i)=>`<td class="r"${i===5?' style="font-weight:800"':''}>${v?money(v):'—'}</td>`).join('')}<td class="r"><b>${money(sum(r.v))}</b></td></tr>`).join('')}
+    <tr><td><b>Total</b></td>${last6.map((mo,i)=>`<td class="r"><b>${money(sum(rows,r=>r.v[i]))}</b></td>`).join('')}<td class="r"><b>${money(sum(rows,r=>sum(r.v)))}</b></td></tr></tbody></table></div></div>`;
+  const pcards=P.map(x=>({x,L:ofP(mm,x.id)})).filter(z=>z.L.length);
+  if(pcards.length)h+=`<div class="grid g2">${pcards.map(({x,L})=>`<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><div><h2 style="margin:0">${esc(x.name)}</h2><span class="small muted">${esc(x.role||'Pessoal')} · ${ymName(m)}</span></div><b class="num" style="font-size:20px">${money(sum(L,amt))}</b></div><div class="list">${L.sort((a,b)=>(a.t.date||'').localeCompare(b.t.date||'')).map(z=>`<div class="li"><div class="m"><div class="t">${esc(z.a.category||'Pessoal')}</div><div class="d">${fdate(z.t.date)} · ${esc(z.t.desc)}</div></div><div class="a">${money(amt(z))}</div></div>`).join('')}</div></div>`).join('')}</div>`;
+  if(semAll.length&&P.length)h+=`<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Pagamentos sem pessoa definida (${semAll.length})</h2><button class="btn" data-act="pessoal-autolink" data-w>${ic('bolt')} Ligar pelo nome no extrato</button></div><p class="small muted" style="margin-bottom:8px">Escolha a pessoa de cada pagamento. Se não for pagamento a uma pessoa (encargos, contas), marque a última opção.</p><div class="list">${semAll.sort((a,b)=>(b.t.date||'').localeCompare(a.t.date||'')).slice(0,200).map(z=>`<div class="li"><div class="m"><div class="t">${esc(z.t.desc)}</div><div class="d">${fdate(z.t.date)} · ${esc(z.a.category||'')} · <b>${money(amt(z))}</b></div></div><select data-fin="passign" data-tx="${z.t.id}" data-i="${z.i}" aria-label="Pessoa do pagamento" style="width:auto;max-width:240px" data-w>${personOpts('',false)}</select></div>`).join('')}</div></div>`;
+  if(P.length)h+=`<div class="card"><h2>Pessoas cadastradas (${P.length})</h2><div class="list">${P.map(x=>{const n=ofP(all,x.id).length;return `<div class="li"><div class="m"><div class="t">${esc(x.name)}${x.active===false?' <span class="pill">Inativa</span>':''}</div><div class="d">${esc(x.role||'Sem função')} · no extrato: ${esc(x.match||defMatch(x.name))} · ${n} ${n===1?'pagamento':'pagamentos'}</div></div><div class="acts"><button class="icb" data-act="edit-person" data-id="${x.id}" data-w aria-label="Editar ${esc(x.name)}">${ic('edit')}</button><button class="icb danger" data-act="del-person" data-id="${x.id}" data-w aria-label="Excluir ${esc(x.name)}">${ic('trash')}</button></div></div>`}).join('')}</div></div>`;
+  return h;
+}
+function exportPessoal(P){
+  if(!window.XLSX){toast('O gerador de Excel não carregou. Recarregue a página e tente de novo.');return}
+  const all=staffPays().filter(x=>inPer(P,x.t.date)).sort((a,b)=>(a.t.date||'').localeCompare(b.t.date||'')),ms=[...new Set(all.map(x=>ymOf(x.t.date)))].sort(),wb=XLSX.utils.book_new();
+  const fmt=(ws,cols,from)=>{const R=XLSX.utils.decode_range(ws['!ref']);for(let r=from;r<=R.e.r;r++)for(const c of cols){const a=XLSX.utils.encode_cell({r,c});if(ws[a]&&typeof ws[a].v==='number')ws[a].z='"R$" #,##0.00'}};
+  const nm=x=>x.a.person?personName(x.a.person):x.a.no_person?'Outros do Pessoal (encargos, contas)':'Sem pessoa definida';
+  const names=[...people().map(x=>x.name),'Outros do Pessoal (encargos, contas)','Sem pessoa definida'].filter(n=>all.some(x=>nm(x)===n));
+  const r1=[['Pessoal da empresa',perLabel(P),'Gerado em '+fdate(today())],[],['Pessoa',...ms.map(ymName),'Total']].concat(names.map(n=>{const v=ms.map(m=>sum(all.filter(x=>nm(x)===n&&ymOf(x.t.date)===m),x=>+x.a.amount||0));return [n,...v,sum(v)]})).concat([['Total',...ms.map(m=>sum(all.filter(x=>ymOf(x.t.date)===m),x=>+x.a.amount||0)),sum(all,x=>+x.a.amount||0)]]);
+  const ws1=XLSX.utils.aoa_to_sheet(r1);ws1['!cols']=[{wch:30},...ms.map(()=>({wch:18})),{wch:18}];fmt(ws1,ms.map((_,i)=>i+1).concat([ms.length+1]),3);XLSX.utils.book_append_sheet(wb,ws1,'Resumo por pessoa');
+  const r2=[['Mês','Data','Pessoa','Função','Categoria','Descrição no extrato','Valor']];
+  for(const m of ms)for(const n of names){const L=all.filter(x=>ymOf(x.t.date)===m&&nm(x)===n);if(!L.length)continue;L.forEach(x=>r2.push([ymName(m),fdate(x.t.date),n,((D.settings.people||[]).find(z=>z.id===x.a.person)||{}).role||'',x.a.category||'',x.t.desc,+x.a.amount||0]));r2.push([`Total de ${n} em ${ymName(m)}`,'','','','','',sum(L,x=>+x.a.amount||0)])}
+  const ws2=XLSX.utils.aoa_to_sheet(r2);ws2['!cols']=[{wch:34},{wch:12},{wch:28},{wch:16},{wch:22},{wch:48},{wch:16}];fmt(ws2,[6],1);XLSX.utils.book_append_sheet(wb,ws2,'Pagamentos');
+  save(`pessoal-${perFile(P)}.xlsx`,XLSX.write(wb,{bookType:'xlsx',type:'array'}));
+}
 function vFin(){
   const pend=D.transactions.filter(t=>t.status==='pendente');
   let h=`<div class="head"><div><h1>Financeiro</h1><p class="sub">Extrato do banco classificado por obra, serviço, venda ou custo da empresa</p></div><div class="row">${D.accounts.length>1?`<select data-fin="acc" aria-label="Conta" style="width:auto"><option value="">Todas as contas</option>${D.accounts.map(a=>`<option value="${a.id}"${FACC===a.id?' selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}<button class="btn dark" data-act="fin-import" data-w>${ic('upload')} Importar extrato (OFX)</button><input type="file" id="ofx-in" accept=".ofx,.OFX,application/x-ofx,text/plain" multiple hidden></div></div>`;
-  const tabs=[['classificar',`A classificar${pend.length?' ('+pend.length+')':''}`],['classificados','Classificados'],['resultado','Resultado do mês'],['regras','Regras'],['contas','Contas']];
+  const tabs=[['classificar',`A classificar${pend.length?' ('+pend.length+')':''}`],['classificados','Classificados'],['resultado','Resultado do mês'],['pessoal','Pessoal'],['regras','Regras'],['contas','Contas']];
   h+=`<div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${FT===k}" class="${FT===k?'on':''}" data-act="fin-tab" data-id="${k}">${l}</button>`).join('')}</div>`;
   if(FT==='classificar'){
     const l=pending();
@@ -685,12 +747,13 @@ function vFin(){
   }
   if(FT==='classificados')return h+`<div class="card"><div class="row" style="margin-bottom:8px"><input type="search" id="fin-txq" placeholder="Buscar por descrição ou destino" value="${esc(FTQ)}" style="flex:1"></div><div class="list" id="fin-done">${finDoneRows()}</div></div>`;
   if(FT==='resultado')return h+finResult();
+  if(FT==='pessoal')return h+finPessoal();
   if(FT==='regras')return h+`<div class="card"><h2>Regras automáticas</h2><p class="small muted" style="margin-bottom:10px">Quando a descrição do extrato contém o texto, o sistema sugere o destino. Crie regras marcando a opção na hora de classificar.</p>${D.rules.length?`<div class="list">${D.rules.slice().sort((a,b)=>(a.match||'').localeCompare(b.match||'')).map(r=>`<div class="li"><div class="m"><div class="t">“${esc(r.match)}”</div><div class="d">${esc(r.kind==='transferencia'?'Transferência entre contas':r.kind==='empresa'?'Empresa · '+(r.center||''):(proj(r.project_id)?proj(r.project_id).code+' · '+proj(r.project_id).name:'Cadastro removido'))}${r.category?' · '+esc(r.category):''}</div></div><div class="acts" data-w><button class="icb" data-act="fin-del-rule" data-id="${r.id}" aria-label="Excluir regra">${ic('trash')}</button></div></div>`).join('')}</div>`:'<p class="muted small">Nenhuma regra ainda.</p>'}</div>`;
   if(FT==='contas')return h+`<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Contas bancárias</h2>${D.accounts.length?`<span>Total: <b class="num">${money(balTotal(D.accounts).value)}</b></span>`:''}</div><p class="small muted" style="margin-bottom:10px">As contas são criadas na primeira importação. O saldo é atualizado a cada extrato: usa o saldo informado pelo banco e soma os lançamentos importados depois dele.</p>${D.accounts.length?`<div class="list">${D.accounts.map(a=>{const ts=D.transactions.filter(t=>t.account_id===a.id);return `<div class="li"><div class="m"><div class="t">${esc(a.name)}</div><div class="d">Banco ${esc(a.bank||'—')} · conta ${esc(a.acctid||'—')} · ${ts.length} lançamentos, ${ts.filter(t=>t.status==='pendente').length} a classificar${a.last_import?' · última importação '+fts(a.last_import):''}</div></div><div class="rt"><div class="a ${(accBal(a)||{}).value<0?'neg':''}">${(accBal(a)||{}).value!=null?money(accBal(a).value):'—'}</div><div class="d small muted" style="max-width:260px;text-align:right">${balNote(accBal(a))}</div></div><div class="acts" data-w><button class="btn" style="padding:5px 12px;min-height:0" data-act="fin-acc-bal" data-id="${a.id}">Ajustar saldo</button><button class="icb" data-act="fin-acc-edit" data-id="${a.id}" aria-label="Renomear conta">${ic('edit')}</button></div></div>`}).join('')}</div>`:'<p class="muted small">Nenhuma conta ainda. Importe um extrato.</p>'}</div>`;
   return h;
 }
 function finSelectSilent(id){const t=txOf(id);if(!t)return;const was=innerWidth;SEL=id;const s=suggest(t),p=s.project_id&&proj(s.project_id);
-  FS={id,kind:s.kind==='projeto'?(p?kindOf(p):'obra'):(s.kind||'obra'),project_id:s.kind==='projeto'?s.project_id:'',center:s.center||(s.kind==='empresa'?centers()[0]:''),category:s.category||'',supplier:t.amount<0?payee(t.desc).split(' ').slice(0,4).join(' ').toLowerCase().replace(/\b\w/g,c=>c.toUpperCase()):'',link:s.link||null,useLink:!!s.link,split:false,splits:[],rule:!s.rule&&!!payee(t.desc)&&s.src!=='regra'&&(s.kind==='empresa'||s.src==='histórico'),ruleText:payee(t.desc).split(' ').slice(0,3).join(' '),q:'',quick:false,src:s.src||''}}
+  FS={id,kind:s.kind==='projeto'?(p?kindOf(p):'obra'):(s.kind||'obra'),project_id:s.kind==='projeto'?s.project_id:'',center:s.center||(s.kind==='empresa'?centers()[0]:''),category:s.category||'',supplier:t.amount<0?payee(t.desc).split(' ').slice(0,4).join(' ').toLowerCase().replace(/\b\w/g,c=>c.toUpperCase()):'',link:s.link||null,useLink:!!s.link,split:false,splits:[],rule:!s.rule&&!!payee(t.desc)&&s.src!=='regra'&&(s.kind==='empresa'||s.src==='histórico'),ruleText:payee(t.desc).split(' ').slice(0,3).join(' '),q:'',quick:false,src:s.src||'',person:s.person||((s.kind==='empresa'&&isPessoal(s.center||''))?((personFor(t.desc)||{}).id||''):''),pquick:false}}
 
 /* --- dashboard --- */
 function vDash(){
@@ -840,6 +903,8 @@ function vConf(){
   return `<div class="head"><div><h1>Configurações</h1></div></div>
   <div class="grid g2">
    <div class="card"><h2>Empresa</h2><form data-form="company" class="form">${fld('Nome da empresa','company',D.settings.company,{full:true})}${fld('CNPJ ou CPF','company_doc',D.settings.company_doc)}${fld('Telefone','company_phone',D.settings.company_phone,{type:'tel'})}${fld('Endereço','company_address',D.settings.company_address,{full:true})}${fld('Responsável técnico','company_resp',D.settings.company_resp,{full:true,ph:'Nome e registro profissional, ex.: CREA'})}<div class="full row" style="justify-content:space-between"><p class="small muted">Aparece nos relatórios, no termo de conclusão e na página do cliente.</p><button class="btn dark" data-w>Salvar</button></div></form></div>
+   <div class="card"><h2>Backup</h2><p class="ink2 small" style="margin-bottom:12px">Baixe uma cópia completa de todo o sistema: obras, serviços e vendas, clientes, despesas, recebimentos, cronograma, extrato bancário e classificações, regras, pessoal, configurações e histórico. Guarde o arquivo em local seguro (computador, pen drive ou Google Drive).</p><div class="row"><button class="btn dark" data-act="backup-json">${ic('down')} Baixar backup completo</button><button class="btn" data-act="backup-xlsx">${ic('down')} Cópia em Excel</button></div><p class="small muted" style="margin-top:10px">O arquivo .json é o backup completo, com todos os dados. A cópia em Excel serve para consultar os dados em planilha.</p></div>
+   <div class="card"><h2>Pessoal da empresa</h2><p class="ink2 small" style="margin-bottom:12px">${(D.settings.people||[]).length?`${(D.settings.people||[]).length} ${(D.settings.people||[]).length===1?'pessoa cadastrada':'pessoas cadastradas'}.`:'Nenhuma pessoa cadastrada.'} O controle do que foi pago a cada pessoa no mês fica em Financeiro › Pessoal.</p><div class="row"><button class="btn dark" data-act="new-person" data-w>${ic('plus')} Cadastrar pessoa</button><a class="btn" href="#financeiro" data-act="fin-tab" data-id="pessoal">${ic('user')} Abrir controle do pessoal</a></div></div>
    <div class="card"><h2>Aparência</h2><p class="ink2 small" style="margin-bottom:12px">Escolha como o OBRA CONTROL aparece neste aparelho. No automático, ele segue o modo claro ou escuro do celular ou computador.</p><div class="seg2" role="group" aria-label="Aparência">${[['claro','Claro'],['escuro','Escuro'],['auto','Automático']].map(([k,l])=>`<button type="button" class="${themePref()===k?'on':''}" aria-pressed="${themePref()===k}" data-act="theme-set" data-id="${k}">${l}</button>`).join('')}</div></div>
    <div class="card"><h2>Aplicativo</h2><p class="ink2 small" style="margin-bottom:12px">${standalone()?'Você está usando o aplicativo instalado.':'Instale o OBRA CONTROL no celular ou no computador. Ele abre em tela própria, com ícone, e usa a mesma conta e os mesmos dados.'}</p>${standalone()?'':`<button class="btn dark" data-act="install">${ic('down')} Instalar aplicativo</button>`}</div>
    <div class="card"><h2>Demonstração</h2><p class="ink2 small" style="margin-bottom:12px">Carrega obras fictícias para conhecer o aplicativo. Os dados de demonstração ficam só na tela, nunca se misturam com os seus e somem ao sair.</p>${isDemo()?`<button class="btn" data-act="demo-off">Sair da demonstração</button>`:`<button class="btn" data-act="demo-on">Abrir modo demonstração</button>`}</div>
@@ -1414,9 +1479,9 @@ function perTable(ids,P){
   const ms=P.all?perMonths(ids):[P.ym];
   return ms.map(m=>{const ex=sum(D.expenses.filter(e=>!e.deleted&&e.status!=='estornada'&&ids.has(e.project_id)&&ymOf(e.date)===m),e=>e.amount),rc=sum(D.receipts.filter(r=>!r.deleted&&ids.has(r.project_id)&&ymOf(r.date)===m),r=>r.amount);return {m,ex,rc,bal:rc-ex}});
 }
-function askPeriod(title,ids,run){
-  const cur=ymOf(today()),prev=ymShift(cur,-1),ms=perMonths(ids).reverse();
-  const cnt=ym=>{const P=ym?{ym}:{all:true},ne=D.expenses.filter(e=>!e.deleted&&ids.has(e.project_id)&&inPer(P,e.date)).length,nr=D.receipts.filter(r=>!r.deleted&&ids.has(r.project_id)&&inPer(P,r.date)).length;return `${ne} ${ne===1?'despesa':'despesas'} · ${nr} ${nr===1?'recebimento':'recebimentos'}`};
+function askPeriod(title,ids,run,opt){
+  const cur=ymOf(today()),prev=ymShift(cur,-1),ms=opt?opt.months.slice().sort().reverse():perMonths(ids).reverse();
+  const cnt=opt?opt.cnt:ym=>{const P=ym?{ym}:{all:true},ne=D.expenses.filter(e=>!e.deleted&&ids.has(e.project_id)&&inPer(P,e.date)).length,nr=D.receipts.filter(r=>!r.deleted&&ids.has(r.project_id)&&inPer(P,r.date)).length;return `${ne} ${ne===1?'despesa':'despesas'} · ${nr} ${nr===1?'recebimento':'recebimentos'}`};
   const op=(v,t,sub,chk)=>`<label class="dopt${chk?' on':''}"><input type="radio" name="per" value="${v}"${chk?' checked':''}><span><b>${t}</b><small>${sub}</small></span></label>`;
   const others=ms.filter(m=>m!==cur&&m!==prev);
   modal({title,submit:'Gerar relatório',body:`<p class="ink2 small" style="margin-bottom:4px">Escolha o período. O mês aparece no título, no rodapé e no nome do arquivo.</p><div class="dlist" role="radiogroup" aria-label="Período do relatório">
@@ -1470,6 +1535,22 @@ async function exportPdf(pid,pOverride,P={all:true}){
   const n=doc.getNumberOfPages();
   for(let i=1;i<=n;i++){doc.setPage(i);doc.setFontSize(8);doc.setTextColor(...MU);doc.text(px(`OBRA CONTROL · ${p.code} · Período: ${perLabel(P)} · gerado em ${fdate(today())}`),14,290);doc.text(`${i} / ${n}`,196,290,{align:'right'})}
   await save(`relatorio-${slug(p.code)}-${slug(p.name)}-${perFile(P)}.pdf`,doc.output('arraybuffer'));
+}
+/* ---------- backup completo de todos os dados da conta ---------- */
+const BK_COLS=['clients','projects','expenses','receipts','events','documents','audit','accounts','transactions','rules'];
+const BK_NAMES={clients:'Clientes',projects:'Obras serviços vendas',expenses:'Despesas',receipts:'Recebimentos',events:'Cronograma',documents:'Documentos',audit:'Histórico',accounts:'Contas bancárias',transactions:'Extrato bancário',rules:'Regras'};
+async function backupData(){const d={};for(const k of BK_COLS)d[k]=(D[k]||[]).map(x=>({...x}));d.settings={...(D.settings||{})};
+  let trail=null;if(!memory()){try{const r=await neon.from('audit_trail').select('*').order('id');if(!r.error)trail=r.data}catch(e){}}
+  return {sistema:'OBRA CONTROL',formato:1,gerado_em:new Date().toISOString(),empresa:D.settings.company||'',demonstracao:isDemo(),contagem:Object.fromEntries(BK_COLS.map(k=>[k,d[k].length])),dados:d,trilha_auditoria_servidor:trail}}
+async function backupJson(){toast('Gerando backup…');const b=await backupData();await save(`backup-obra-control-${today()}${isDemo()?'-demonstracao':''}.json`,new Blob([JSON.stringify(b,null,1)],{type:'application/json'}))}
+async function backupXlsx(){
+  if(!window.XLSX){toast('O gerador de Excel não carregou. Recarregue a página e tente de novo.');return}
+  toast('Gerando backup…');const b=await backupData(),wb=XLSX.utils.book_new();
+  const flat=v=>v==null?'':typeof v==='object'?JSON.stringify(v):v;
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Backup completo · OBRA CONTROL'],['Empresa',b.empresa],['Gerado em',new Date(b.gerado_em).toLocaleString('pt-BR')],[],['Tabela','Registros'],...BK_COLS.map(k=>[BK_NAMES[k],b.contagem[k]])]),'Backup');
+  for(const k of BK_COLS){const L=b.dados[k];const cols=[...new Set(L.flatMap(x=>Object.keys(x)))];XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([cols.length?cols:['(sem registros)'],...L.map(x=>cols.map(c=>flat(x[c])))]),BK_NAMES[k].slice(0,31))}
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Configuração','Valor'],...Object.entries(b.dados.settings).map(([k,v])=>[k,flat(v)])]),'Configurações');
+  save(`backup-obra-control-${today()}${isDemo()?'-demonstracao':''}.xlsx`,XLSX.write(wb,{bookType:'xlsx',type:'array'}));
 }
 function exportXlsx(pid,P={all:true}){
   if(!window.XLSX){toast('O gerador de Excel não carregou. Recarregue a página e tente de novo.');return}
@@ -1547,6 +1628,17 @@ const ACT={
   'demo-off':()=>{D=LIVE;DEMO=null;location.hash='dashboard';render()},
   'theme-toggle':()=>{if(!M.hidden)closeModal();setTheme(isDark()?'claro':'escuro')},
   'theme-set':k=>setTheme(k),
+  'backup-json':()=>backupJson().catch(e=>toast(errText(e))),'backup-xlsx':()=>backupXlsx().catch(e=>toast(errText(e))),
+  'new-person':()=>formPerson(),'edit-person':id=>formPerson(id),
+  'del-person':id=>{const x=(D.settings.people||[]).find(z=>z.id===id);if(!x)return;const n=staffPays().filter(z=>z.a.person===id).length;
+    if(n){modal({title:'Pessoa com pagamentos',cancel:'Fechar',submit:'Marcar como inativa',body:`<p class="ink2">${esc(x.name)} tem ${n} ${n===1?'pagamento ligado':'pagamentos ligados'}. Para não perder o histórico, ela não pode ser excluída. Você pode marcá-la como inativa: os pagamentos continuam no controle.</p>`,onSubmit:async()=>{await putSettings({...D.settings,people:(D.settings.people||[]).map(z=>z.id===id?{...z,active:false}:z)});await log('pessoal','editou',null,`Pessoa marcada como inativa: ${x.name}`,id)}});return}
+    confirmBox('Excluir pessoa',`${x.name} não tem pagamentos ligados e será removida do cadastro.`,'Excluir',async()=>{await putSettings({...D.settings,people:(D.settings.people||[]).filter(z=>z.id!==id)});await log('pessoal','excluiu',null,`Pessoa excluída: ${x.name}`,id)})},
+  'pessoal-autolink':async()=>{try{const k=await autoLinkPeople();toast(k?`${k} ${k===1?'pagamento ligado':'pagamentos ligados'} pelo nome no extrato.`:'Nenhum pagamento reconhecido pelo nome. Escolha a pessoa em cada um.')}catch(e){toast(errText(e))}},
+  'pessoal-xlsx':()=>{const L=staffPays();askPeriod('Excel do pessoal',null,P=>exportPessoal(P),{months:[...new Set(L.map(x=>ymOf(x.t.date)))].filter(Boolean),cnt:ym=>{const k=L.filter(x=>ym?ymOf(x.t.date)===ym:true).length;return `${k} ${k===1?'pagamento':'pagamentos'}`}})},
+  'fin-person-save':async()=>{const P=(!M.hidden&&$('#fin-panel',M))||document,nm=(($('#fp-name',P)||{}).value||'').trim(),role=(($('#fp-role',P)||{}).value||'').trim(),msg=$('#fin-msg',P);
+    if(!nm){if(msg)msg.textContent='Informe o nome.';return}if((D.settings.people||[]).some(z=>deacc(z.name)===deacc(nm))){if(msg)msg.textContent='Já existe uma pessoa com esse nome.';return}
+    try{const o={id:uid('pe'),name:nm,role,doc:'',match:'',active:true,created_at:Date.now()};await putSettings({...D.settings,people:[...(D.settings.people||[]),o]});await log('pessoal','criou',null,`Pessoa cadastrada: ${nm}`,o.id);FS.person=o.id;FS.pquick=false;finPanel();toast(nm+' cadastrado.')}catch(e){if(msg)msg.textContent=errText(e)}},
+  'fin-person-cancel':()=>{FS.pquick=false;finPanel()},
   'more':()=>modal({title:'Mais',cancel:'',body:`<nav class="nav"><button data-act="new-project" data-w>${ic('plus')}Nova Obra</button><a href="#clientes" data-act="close">${ic('user')}Clientes</a><a href="#financeiro" data-act="close">${ic('bank')}Financeiro</a><a href="#cronograma" data-act="close">${ic('cal')}Cronograma</a><a href="#relatorios" data-act="close">${ic('doc')}Relatórios</a><a href="#configuracoes" data-act="close">${ic('gear')}Configurações</a><button data-act="theme-toggle">${ic(isDark()?'sun':'moon')}${isDark()?'Modo claro':'Modo escuro'}</button>${standalone()?'':`<button data-act="install">${ic('down')}Instalar aplicativo</button>`}${me?`<button data-act="logout">${ic('x')}Sair da conta</button>`:''}</nav>`}),
   'new-client':()=>formClient(),'edit-client':id=>formClient(id),
   'cl-lookup':()=>clLookup(),
