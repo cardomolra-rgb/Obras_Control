@@ -53,6 +53,8 @@ const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n].replac
 /* ---------- domínio ---------- */
 const STATUS={orcamento:'Orçamento',aguardando:'Aguardando aprovação',aprovada:'Aprovada',andamento:'Em andamento',pausada:'Pausada',concluida:'Concluída',cancelada:'Cancelada'};
 const CONTRACTED=['aprovada','andamento','pausada','concluida'];
+// ordem alfabética em português (ignora acentos e maiúsculas)
+const abc=a=>[...a].sort((x,y)=>x.localeCompare(y,'pt-BR',{sensitivity:'base'}));
 const CATS=['Materiais elétricos','Postes e estruturas','Transformadores','Cabos e condutores','Equipamentos','Mão de obra','Terceirizados','Fretes e transportes','Combustível','Alimentação','Hospedagem','Aluguel de máquinas','Munck e caminhão','Ferramentas','Documentação e projetos','Outros'];
 const GROUP={'Materiais elétricos':'Materiais','Postes e estruturas':'Materiais','Transformadores':'Materiais','Cabos e condutores':'Materiais','Mão de obra':'Mão de obra','Equipamentos':'Equipamentos','Aluguel de máquinas':'Equipamentos','Munck e caminhão':'Equipamentos','Ferramentas':'Equipamentos','Fretes e transportes':'Fretes','Terceirizados':'Terceirizados'};
 const GROUPS=['Materiais','Mão de obra','Equipamentos','Fretes','Terceirizados','Outras despesas'];
@@ -93,7 +95,7 @@ const F={q:'',project:'',cat:'',supplier:'',from:'',to:''};
 const PF={q:'',status:'',kind:''};
 let charts=[],FOPEN=false;
 
-const allCats=()=>CATS.concat((D.settings.categories||[]).filter(c=>!CATS.includes(c)));
+const allCats=()=>abc(CATS.concat((D.settings.categories||[]).filter(c=>!CATS.includes(c))));
 const proj=id=>D.projects.find(p=>p.id===id);
 const cli=id=>D.clients.find(c=>c.id===id);
 const isDemo=()=>D===DEMO;
@@ -370,10 +372,10 @@ async function authSubmit(f){
 let BT={value:0,missing:0,asOf:''},FT='classificar',SEL=null,FS=null,FACC='',FTQ='',FMON='';
 const DEF_CENTERS=['Administrativo','Pessoal','Frota','Impostos e taxas','Financeiro'];
 const DEF_CCATS=['Salários e encargos','Pró-labore','Aluguel','Energia e água','Telefonia e internet','Contabilidade','Combustível','Manutenção de veículos','Impostos','Tarifas bancárias','Material de escritório','Seguros','Outros'];
-const INC_CATS=['Rendimentos','Outras receitas','Aporte de sócio','Empréstimo'];
+const INC_CATS=abc(['Rendimentos','Outras receitas','Aporte de sócio','Empréstimo']);
 const CCAT_CENTER={'Salários e encargos':'Pessoal','Pró-labore':'Pessoal','Combustível':'Frota','Manutenção de veículos':'Frota','Impostos':'Impostos e taxas','Tarifas bancárias':'Financeiro','Seguros':'Administrativo'};
 const centers=()=>(D.settings.centers&&D.settings.centers.length)?D.settings.centers:DEF_CENTERS;
-const companyCats=()=>(D.settings.company_cats&&D.settings.company_cats.length)?D.settings.company_cats:DEF_CCATS;
+const companyCats=()=>abc((D.settings.company_cats&&D.settings.company_cats.length)?D.settings.company_cats:DEF_CCATS);
 const acc=id=>D.accounts.find(a=>a.id===id);
 const txOf=id=>D.transactions.find(t=>t.id===id);
 const deacc=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
@@ -846,7 +848,7 @@ function vConf(){
     <form data-form="center" class="row" data-w style="margin-bottom:16px"><input type="text" name="v" id="new-center" placeholder="Novo centro" maxlength="40" style="flex:1;min-width:140px"><button class="btn">Adicionar</button></form>
     <h3 style="margin-bottom:8px">Categorias de custo fixo</h3><div class="chips" style="margin-bottom:10px">${companyCats().map(c=>`<span class="pill">${esc(c)} <button class="icb" style="padding:0" data-act="del-ccat" data-id="${esc(c)}" data-w aria-label="Remover ${esc(c)}">${ic('x')}</button></span>`).join('')}</div>
     <form data-form="ccat" class="row" data-w><input type="text" name="v" id="new-ccat" placeholder="Nova categoria" maxlength="40" style="flex:1;min-width:140px"><button class="btn">Adicionar</button></form></div>
-   <div class="card"><h2>Categorias de despesa</h2><div class="chips" style="margin-bottom:12px">${CATS.map(c=>`<span class="pill">${esc(c)}</span>`).join('')}${custom.map(c=>`<span class="pill s-andamento">${esc(c)} <button class="icb" style="padding:0" data-act="del-cat" data-id="${esc(c)}" data-w aria-label="Remover ${esc(c)}">${ic('x')}</button></span>`).join('')}</div>
+   <div class="card"><h2>Categorias de despesa</h2><div class="chips" style="margin-bottom:12px">${allCats().map(c=>custom.includes(c)?`<span class="pill s-andamento">${esc(c)} <button class="icb" style="padding:0" data-act="del-cat" data-id="${esc(c)}" data-w aria-label="Remover ${esc(c)}">${ic('x')}</button></span>`:`<span class="pill">${esc(c)}</span>`).join('')}</div>
     <form data-form="cat" class="row" data-w><input type="text" id="newcat" name="cat" placeholder="Nova categoria" style="flex:1;min-width:160px" maxlength="40"><button class="btn dark">Adicionar</button></form></div>
    <div class="card"><h2>Clientes</h2><p class="small ink2" style="margin-bottom:12px">${D.clients.length} ${D.clients.length===1?'cliente cadastrado':'clientes cadastrados'}. O cadastro completo, com consulta automática de CNPJ, CPF e CEP, fica na aba Clientes.</p><a class="btn" href="#clientes">${ic('user')} Abrir Clientes</a></div>
    <div class="card" style="grid-column:1/-1"><h2>Sobre os dados</h2><p class="ink2 small">Os registros ficam gravados no banco de dados da sua conta e aparecem iguais no computador e no celular: basta entrar com o mesmo e-mail e senha. Cada conta enxerga apenas os próprios dados. Exclusões e edições ficam registradas no histórico de cada obra.</p>${me?`<p style="margin-top:12px"><b>${esc(me.name||'')}</b> <span class="muted">${esc(me.email||'')}</span></p><button class="btn" style="margin-top:10px" data-act="logout">Sair da conta</button>`:''}</div>
@@ -1398,7 +1400,33 @@ function imgData(id){
     im.onload=()=>{clearTimeout(to);try{const k=Math.min(1,1400/Math.max(im.naturalWidth,im.naturalHeight)),cv=document.createElement('canvas');cv.width=im.naturalWidth*k;cv.height=im.naturalHeight*k;const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(im,0,0,cv.width,cv.height);res({d:cv.toDataURL('image/jpeg',.82),w:cv.width,h:cv.height})}catch(e){res(null)}};
     im.onerror=()=>{clearTimeout(to);res(null)};im.src='/_blob/'+id});
 }
-async function exportPdf(pid,pOverride){
+/* ---------- período dos relatórios: mês atual, mês anterior, um mês escolhido ou todos (separados por mês) ---------- */
+const MESES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+const ymOf=d=>(d||'').slice(0,7);
+const ymName=ym=>/^\d{4}-\d{2}$/.test(ym||'')?MESES[+ym.slice(5,7)-1]+' de '+ym.slice(0,4):'Sem data';
+const ymShift=(ym,k)=>{const d=new Date(+ym.slice(0,4),+ym.slice(5,7)-1+k,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+const perLabel=P=>P.all?'Todos os meses (separado por mês)':ymName(P.ym);
+const perFile=P=>P.all?'todos-os-meses':P.ym;
+const inPer=(P,d)=>P.all||ymOf(d)===P.ym;
+const perMonths=ids=>[...new Set([...D.expenses.filter(e=>!e.deleted&&ids.has(e.project_id)).map(e=>ymOf(e.date)),...D.receipts.filter(r=>!r.deleted&&ids.has(r.project_id)).map(r=>ymOf(r.date))].filter(Boolean))].sort();
+// resumo por mês: despesas (sem estornos), recebimentos e saldo
+function perTable(ids,P){
+  const ms=P.all?perMonths(ids):[P.ym];
+  return ms.map(m=>{const ex=sum(D.expenses.filter(e=>!e.deleted&&e.status!=='estornada'&&ids.has(e.project_id)&&ymOf(e.date)===m),e=>e.amount),rc=sum(D.receipts.filter(r=>!r.deleted&&ids.has(r.project_id)&&ymOf(r.date)===m),r=>r.amount);return {m,ex,rc,bal:rc-ex}});
+}
+function askPeriod(title,ids,run){
+  const cur=ymOf(today()),prev=ymShift(cur,-1),ms=perMonths(ids).reverse();
+  const cnt=ym=>{const P=ym?{ym}:{all:true},ne=D.expenses.filter(e=>!e.deleted&&ids.has(e.project_id)&&inPer(P,e.date)).length,nr=D.receipts.filter(r=>!r.deleted&&ids.has(r.project_id)&&inPer(P,r.date)).length;return `${ne} ${ne===1?'despesa':'despesas'} · ${nr} ${nr===1?'recebimento':'recebimentos'}`};
+  const op=(v,t,sub,chk)=>`<label class="dopt${chk?' on':''}"><input type="radio" name="per" value="${v}"${chk?' checked':''}><span><b>${t}</b><small>${sub}</small></span></label>`;
+  const others=ms.filter(m=>m!==cur&&m!==prev);
+  modal({title,submit:'Gerar relatório',body:`<p class="ink2 small" style="margin-bottom:4px">Escolha o período. O mês aparece no título, no rodapé e no nome do arquivo.</p><div class="dlist" role="radiogroup" aria-label="Período do relatório">
+    ${op(cur,'Mês atual: '+ymName(cur),cnt(cur),true)}${op(prev,'Mês anterior: '+ymName(prev),cnt(prev))}
+    ${others.length?op('esc','Outro mês',`<select name="mes" aria-label="Escolher o mês" style="margin-top:6px">${others.map(m=>`<option value="${m}">${ymName(m)}</option>`).join('')}</select>`):''}
+    ${op('all','Todos os meses','Separado mês a mês, com o total de cada mês · '+cnt(null))}</div>`,
+   onSubmit:async f=>{const v=f.elements.per.value;const P=v==='all'?{all:true}:{ym:v==='esc'?f.elements.mes.value:v};closeModal();await run(P);return false}});
+  const g=$('.dlist',M);if(g){g.addEventListener('change',()=>g.querySelectorAll('.dopt').forEach(l=>l.classList.toggle('on',l.querySelector('input').checked)));const sel=$('select[name=mes]',g);if(sel)sel.addEventListener('focus',()=>{const r=g.querySelector('input[value=esc]');r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}))})}
+}
+async function exportPdf(pid,pOverride,P={all:true}){
   const p=pOverride||proj(pid);if(!p)return;
   if(!window.jspdf){toast('O gerador de PDF não carregou. Recarregue a página e tente de novo.');return}
   toast('Gerando relatório…');
@@ -1408,18 +1436,27 @@ async function exportPdf(pid,pOverride){
   doc.setFont('helvetica','normal');doc.setFontSize(10);doc.text(px(c.done?'Relatório final da obra':'Relatório parcial da obra'),196,15,{align:'right'});
   doc.setTextColor(...INK);doc.setFont('helvetica','bold');doc.setFontSize(14);doc.text(doc.splitTextToSize(px(p.name),182),14,36);
   doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.setTextColor(...MU);doc.text(px(`${p.code} · ${STATUS[p.status]}${D.settings.company?' · '+D.settings.company:''}${isDemo()?' · DADOS DE DEMONSTRAÇÃO':''}`),14,48);
-  let y=54;
+  doc.setFont('helvetica','bold');doc.setTextColor(...A);doc.text(px('Período do relatório: '+perLabel(P)),14,54);doc.setFont('helvetica','normal');
+  let y=60;
   const sec=(title,rows,o={})=>{doc.autoTable({startY:y,head:[[{content:px(title),colSpan:o.head?o.head.length:2}]].concat(o.head?[o.head.map(px)]:[]),body:rows.map(r=>r.map(px)),theme:'plain',margin:{left:14,right:14},styles:{font:'helvetica',fontSize:9,cellPadding:{top:1.8,bottom:1.8,left:2,right:2},textColor:INK,lineColor:[232,234,238],lineWidth:{bottom:.2},overflow:'linebreak'},headStyles:{fontStyle:'bold',fontSize:o.head?8.5:10.5,textColor:INK},columnStyles:o.cols||{0:{textColor:[90,95,104],cellWidth:70},1:{halign:o.right?'right':'left'}},didParseCell:d=>{if(d.section==='head'&&d.row.index===0){d.cell.styles.fontSize=10.5;d.cell.styles.textColor=A}if(o.bold&&d.section==='body'&&o.bold.includes(d.row.index))d.cell.styles.fontStyle='bold'}});y=doc.lastAutoTable.finalY+7};
   sec('Identificação',[['Nome da obra',p.name],['Cliente',cl.name||'-'],['CPF/CNPJ',cl.doc||'-'],['Endereço',[p.address,p.city,p.state].filter(Boolean).join(', ')||'-'],['Responsável',p.responsible||'-'],['Data de início',fdate(p.real_start||p.planned_start)],['Data de conclusão',p.real_end?fdate(p.real_end):'Em aberto']]);
-  sec('Demonstrativo financeiro',[['Valor total contratado',money(c.contracted)],...GROUPS.map(g=>['Total de '+(g==='Outras despesas'?'outras despesas':g.toLowerCase()),money(c.byGroup[g])]),['Custo total da obra',money(c.cost)],['Lucro bruto',money(c.profit)],['Margem de lucro',pct(c.margin)],['Desvio de custo (realizado - previsto)',c.costDev==null?'-':money(c.costDev)],['Total recebido',money(c.received)],['Saldo a receber',money(c.receivable)]],{right:true,bold:[0,7,8]});
+  const pids=new Set([p.id]),PT=perTable(pids,P);
+  if(P.all){if(PT.length)sec('Movimento por mês',PT.map(r=>[ymName(r.m),money(r.ex),money(r.rc),money(r.bal)]).concat([['Total',money(sum(PT,r=>r.ex)),money(sum(PT,r=>r.rc)),money(sum(PT,r=>r.bal))]]),{head:['Mês','Despesas','Recebimentos','Saldo do mês'],cols:{0:{cellWidth:58},1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}},bold:[PT.length]})}
+  else{const exM=c.active.filter(e=>inPer(P,e.date)),gm=Object.fromEntries(GROUPS.map(g=>[g,0]));exM.forEach(e=>gm[GROUP[e.category]||'Outras despesas']+=(+e.amount||0));
+    sec('Movimento de '+ymName(P.ym),[...GROUPS.map(g=>['Despesas com '+(g==='Outras despesas'?'outras despesas':g.toLowerCase()),money(gm[g])]),['Total de despesas do mês',money(PT[0].ex)],['Recebimentos do mês',money(PT[0].rc)],['Saldo do mês (recebido menos gasto)',money(PT[0].bal)]],{right:true,bold:[GROUPS.length,GROUPS.length+2]})}
+  sec(P.all?'Demonstrativo financeiro':'Demonstrativo financeiro acumulado (desde o início da obra)',[['Valor total contratado',money(c.contracted)],...GROUPS.map(g=>['Total de '+(g==='Outras despesas'?'outras despesas':g.toLowerCase()),money(c.byGroup[g])]),['Custo total da obra',money(c.cost)],['Lucro bruto',money(c.profit)],['Margem de lucro',pct(c.margin)],['Desvio de custo (realizado - previsto)',c.costDev==null?'-':money(c.costDev)],['Total recebido',money(c.received)],['Saldo a receber',money(c.receivable)]],{right:true,bold:[0,7,8]});
   sec('Demonstrativo operacional',[['Prazo previsto',`${fdate(p.planned_start)} a ${fdate(p.planned_end)} (${days(c.plannedDur)})`],['Prazo realizado',`${fdate(p.real_start)} a ${p.real_end?fdate(p.real_end):'em aberto'} (${days(c.realDur)})`],['Dias de execução',days(c.execDays)],['Dias de atraso',days(c.delay)],['Dias de paralisação',days(c.pauseDays)],['Desvio de prazo (realizado - previsto)',c.timeDev==null?'-':days(c.timeDev)]],{right:true});
   const hist=[];c.pauses.forEach(z=>{hist.push([z.start,'Paralisação: '+(z.reason||'')]);if(z.end)hist.push([z.end,'Retomada da execução'])});c.notes.forEach(n=>hist.push([n.date,n.text]));
   D.audit.filter(a=>a.project_id===p.id&&a.entity==='obra'&&['finalizou','reabriu'].includes(a.action)).forEach(a=>hist.push([new Date(a.ts).toISOString().slice(0,10),a.text]));
   hist.sort((a,b)=>a[0].localeCompare(b[0]));
   if(hist.length)sec('Histórico de execução',hist.map(h=>[fdate(h[0]),h[1]]),{cols:{0:{cellWidth:26,textColor:[90,95,104]}}});
-  const ex=c.exps.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''));
-  if(ex.length)sec('Despesas lançadas',ex.map(e=>[fdate(e.date),e.category,(e.description||'')+(e.status==='estornada'?' (estornada)':''),e.supplier||'',money(e.amount)]),{head:['Data','Categoria','Descrição','Fornecedor','Valor'],cols:{0:{cellWidth:22},1:{cellWidth:36},3:{cellWidth:34},4:{halign:'right',cellWidth:28}}});
-  if(c.recs.length)sec('Recebimentos',c.recs.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map(r=>[fdate(r.date),r.description||'Recebimento',r.method||'',money(r.amount)]),{head:['Data','Descrição','Forma','Valor'],cols:{0:{cellWidth:22},2:{cellWidth:34},3:{halign:'right',cellWidth:30}}});
+  const ex=c.exps.filter(e=>inPer(P,e.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||'')),rcs=c.recs.filter(r=>inPer(P,r.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const byM=L=>{const m={};L.forEach(x=>(m[ymOf(x.date)]=m[ymOf(x.date)]||[]).push(x));return Object.entries(m).sort((a,b)=>a[0].localeCompare(b[0]))};
+  const exSec=(t,L)=>{const tot=sum(L.filter(e=>e.status!=='estornada'),e=>e.amount);sec(t,L.map(e=>[fdate(e.date),e.category,(e.description||'')+(e.status==='estornada'?' (estornada)':''),e.supplier||'',money(e.amount)]).concat([['','','Total do mês (sem estornos)','',money(tot)]]),{head:['Data','Categoria','Descrição','Fornecedor','Valor'],cols:{0:{cellWidth:22},1:{cellWidth:36},3:{cellWidth:34},4:{halign:'right',cellWidth:28}},bold:[L.length]})};
+  const rcSec=(t,L)=>sec(t,L.map(r=>[fdate(r.date),r.description||'Recebimento',r.method||'',money(r.amount)]).concat([['','Total do mês','',money(sum(L,r=>r.amount))]]),{head:['Data','Descrição','Forma','Valor'],cols:{0:{cellWidth:22},2:{cellWidth:34},3:{halign:'right',cellWidth:30}},bold:[L.length]});
+  if(P.all){byM(ex).forEach(([m,L])=>exSec('Despesas · '+ymName(m),L));byM(rcs).forEach(([m,L])=>rcSec('Recebimentos · '+ymName(m),L))}
+  else{if(ex.length)exSec('Despesas lançadas · '+ymName(P.ym),ex);else sec('Despesas lançadas · '+ymName(P.ym),[['Nenhuma despesa lançada neste mês.','']]);
+    if(rcs.length)rcSec('Recebimentos · '+ymName(P.ym),rcs);else sec('Recebimentos · '+ymName(P.ym),[['Nenhum recebimento neste mês.','']])}
   const atts=[];ex.forEach(e=>(e.attachments||[]).forEach(a=>atts.push({...a,label:(a.kind==='nf'?'Nota fiscal':'Comprovante')+' · '+fdate(e.date)+' · '+(e.description||e.category)})));
   D.documents.filter(d=>d.project_id===p.id&&!d.deleted).forEach(d=>atts.push({id:d.asset,name:d.name,type:d.type,label:'Documento da obra'}));
   if(atts.length){
@@ -1431,22 +1468,30 @@ async function exportPdf(pid,pOverride){
     }
   }
   const n=doc.getNumberOfPages();
-  for(let i=1;i<=n;i++){doc.setPage(i);doc.setFontSize(8);doc.setTextColor(...MU);doc.text(px(`OBRA CONTROL · ${p.code} · gerado em ${fdate(today())}`),14,290);doc.text(`${i} / ${n}`,196,290,{align:'right'})}
-  await save(`relatorio-${slug(p.code)}-${slug(p.name)}.pdf`,doc.output('arraybuffer'));
+  for(let i=1;i<=n;i++){doc.setPage(i);doc.setFontSize(8);doc.setTextColor(...MU);doc.text(px(`OBRA CONTROL · ${p.code} · Período: ${perLabel(P)} · gerado em ${fdate(today())}`),14,290);doc.text(`${i} / ${n}`,196,290,{align:'right'})}
+  await save(`relatorio-${slug(p.code)}-${slug(p.name)}-${perFile(P)}.pdf`,doc.output('arraybuffer'));
 }
-function exportXlsx(pid){
+function exportXlsx(pid,P={all:true}){
   if(!window.XLSX){toast('O gerador de Excel não carregou. Recarregue a página e tente de novo.');return}
   const ps=pid?[proj(pid)]:D.projects.slice(),ids=new Set(ps.map(p=>p.id)),wb=XLSX.utils.book_new();
   const sheet=(name,rows,moneyCols)=>{const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=rows[0].map((h,i)=>({wch:Math.min(48,Math.max(String(h).length+2,...rows.slice(1,60).map(r=>String(r[i]??'').length+2)))}));
     for(let r=1;r<rows.length;r++)for(const cidx of moneyCols){const a=XLSX.utils.encode_cell({r,c:cidx});if(ws[a]&&typeof ws[a].v==='number')ws[a].z='"R$" #,##0.00'}
     XLSX.utils.book_append_sheet(wb,ws,name)};
-  sheet('Resumo',[['Código','Obra','Cliente','Status','Valor contratado','Custo previsto','Custo total','Lucro bruto','Margem (%)','Total recebido','Saldo a receber','Desvio de custo','Início previsto','Conclusão prevista','Início real','Conclusão real','Duração prevista (dias)','Duração real (dias)','Dias de paralisação','Dias de atraso','Execução (%)']]
-   .concat(ps.map(p=>{const c=calc(p);return [p.code,p.name,(cli(p.client_id)||{}).name||'',STATUS[p.status],c.contracted,c.planned,c.cost,c.profit,c.margin==null?'':+c.margin.toFixed(2),c.received,c.receivable,c.costDev??'',fdate(p.planned_start),fdate(p.planned_end),fdate(p.real_start),fdate(p.real_end),c.plannedDur??'',c.realDur??'',c.pauseDays,c.delay,c.progress]})),[4,5,6,7,9,10,11]);
+  const PT=perTable(ids,P);
+  sheet('Período',[['Relatório','Período','Obras','Empresa','Gerado em'],[pid?`${ps[0].code} ${ps[0].name}`:'Todas as obras',perLabel(P),ps.length,D.settings.company||'',fdate(today())],[],['Mês','Despesas (sem estornos)','Recebimentos','Saldo do mês']].concat(PT.map(r=>[ymName(r.m),r.ex,r.rc,r.bal])).concat(PT.length>1?[['Total',sum(PT,r=>r.ex),sum(PT,r=>r.rc),sum(PT,r=>r.bal)]]:[]),[]);
+  {const ws=wb.Sheets['Período'];for(let r=4;r<4+PT.length+1;r++)for(const cidx of [1,2,3]){const a=XLSX.utils.encode_cell({r,c:cidx});if(ws[a]&&typeof ws[a].v==='number')ws[a].z='"R$" #,##0.00'}}
+  sheet('Resumo',[['Código','Obra','Cliente','Status','Valor contratado','Custo previsto','Custo total','Lucro bruto','Margem (%)','Total recebido','Saldo a receber','Desvio de custo',`Despesas no período (${perLabel(P)})`,`Recebido no período (${perLabel(P)})`,'Início previsto','Conclusão prevista','Início real','Conclusão real','Duração prevista (dias)','Duração real (dias)','Dias de paralisação','Dias de atraso','Execução (%)']]
+   .concat(ps.map(p=>{const c=calc(p);return [p.code,p.name,(cli(p.client_id)||{}).name||'',STATUS[p.status],c.contracted,c.planned,c.cost,c.profit,c.margin==null?'':+c.margin.toFixed(2),c.received,c.receivable,c.costDev??'',sum(c.active.filter(e=>inPer(P,e.date)),e=>e.amount),sum(c.recs.filter(r=>inPer(P,r.date)),r=>r.amount),fdate(p.planned_start),fdate(p.planned_end),fdate(p.real_start),fdate(p.real_end),c.plannedDur??'',c.realDur??'',c.pauseDays,c.delay,c.progress]})),[4,5,6,7,9,10,11,12,13]);
   const code=id=>(proj(id)||{}).code||'';
-  sheet('Despesas',[['Data','Obra','Categoria','Descrição','Fornecedor','Forma de pagamento','Responsável','Valor','Situação','Observações','Anexos']].concat(D.expenses.filter(e=>ids.has(e.project_id)&&!e.deleted).sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map(e=>[fdate(e.date),code(e.project_id),e.category,e.description||'',e.supplier||'',e.payment||'',e.responsible||'',+e.amount||0,e.status==='estornada'?'Estornada':'Ativa',e.notes||'',(e.attachments||[]).length])),[7]);
-  sheet('Recebimentos',[['Data','Obra','Descrição','Forma de recebimento','Valor']].concat(D.receipts.filter(r=>ids.has(r.project_id)&&!r.deleted).sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map(r=>[fdate(r.date),code(r.project_id),r.description||'',r.method||'',+r.amount||0])),[4]);
+  // linhas por mês, com uma linha de total ao fim de cada mês
+  const monthly=(L,row,tot,blank)=>{const out=[];let cur=null,acc=0;const close=()=>{if(cur!==null)out.push(tot(cur,acc))};
+    for(const x of L){const m=ymOf(x.date);if(m!==cur){close();cur=m;acc=0}out.push(row(x));if(!(x.status==='estornada'))acc+=(+x.amount||0)}close();return out};
+  const EX=D.expenses.filter(e=>ids.has(e.project_id)&&!e.deleted&&inPer(P,e.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  sheet('Despesas',[['Mês','Data','Obra','Categoria','Descrição','Fornecedor','Forma de pagamento','Responsável','Valor','Situação','Observações','Anexos']].concat(monthly(EX,e=>[ymName(ymOf(e.date)),fdate(e.date),code(e.project_id),e.category,e.description||'',e.supplier||'',e.payment||'',e.responsible||'',+e.amount||0,e.status==='estornada'?'Estornada':'Ativa',e.notes||'',(e.attachments||[]).length],(m,v)=>[`Total de ${ymName(m)}`,'','','','','','','',v,'(sem estornos)','',''])),[8]);
+  const RC=D.receipts.filter(r=>ids.has(r.project_id)&&!r.deleted&&inPer(P,r.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  sheet('Recebimentos',[['Mês','Data','Obra','Descrição','Forma de recebimento','Valor']].concat(monthly(RC,r=>[ymName(ymOf(r.date)),fdate(r.date),code(r.project_id),r.description||'',r.method||'',+r.amount||0],(m,v)=>[`Total de ${ymName(m)}`,'','','','',v])),[5]);
   sheet('Cronograma',[['Obra','Tipo','Início / data','Retomada','Descrição']].concat(D.events.filter(e=>ids.has(e.project_id)).map(e=>e.type==='pause'?[code(e.project_id),'Paralisação',fdate(e.start),e.end?fdate(e.end):'',e.reason||'']:[code(e.project_id),'Evento',fdate(e.date),'',e.text||''])),[]);
-  save(pid?`obra-${slug(ps[0].code)}.xlsx`:`obra-control-${today()}.xlsx`,XLSX.write(wb,{bookType:'xlsx',type:'array'}));
+  save(pid?`obra-${slug(ps[0].code)}-${perFile(P)}.xlsx`:`obra-control-${perFile(P)}.xlsx`,XLSX.write(wb,{bookType:'xlsx',type:'array'}));
 }
 
 /* ---------- ações ---------- */
@@ -1463,7 +1508,7 @@ const ACT={
     await del('events',id);
     await log('cronograma','excluiu',v.project_id,`Evento excluído: ${v.type==='pause'?'paralisação de '+fdate(v.start):v.text}`)})},
   'finalize':id=>formFinalize(id),'reopen':id=>formReopen(id),
-  'pdf':id=>exportPdf(id),'xlsx':id=>exportXlsx(id),'xlsx-all':()=>exportXlsx(),
+  'pdf':id=>askPeriod('Relatório em PDF',new Set([id]),P=>exportPdf(id,null,P)),'xlsx':id=>askPeriod('Planilha Excel',new Set([id]),P=>exportXlsx(id,P)),'xlsx-all':()=>askPeriod('Exportar tudo em Excel',new Set(D.projects.map(p=>p.id)),P=>exportXlsx(null,P)),
   'tab':id=>{tab=id;render()},
   'new-kind':k=>formProject(null,k),
   'del-project':id=>delProject(id),
